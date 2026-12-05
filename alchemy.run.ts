@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as CloudflareProviders from "@alchemy.run/cloudflare/Providers";
+import * as R2 from "@alchemy.run/cloudflare/R2";
 import * as Workers from "@alchemy.run/cloudflare/Workers";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -16,8 +17,29 @@ const appDir = path.resolve(import.meta.dirname, "apps/app");
 const distDir = path.join(appDir, "dist");
 const workerEntry = path.resolve(import.meta.dirname, "apps/api/src/worker.ts");
 
+const FORWARDED_ENV_KEYS = [
+  "APP_BASE_URL",
+  "MASTER_ENCRYPTION_KEY",
+  "TRUSTED_CHECK_TOKEN",
+  "VIBECLOUD_TRUSTED_CACHE_TOKEN",
+  "STRIPE_SECRET_KEY",
+  "STRIPE_WEBHOOK_SECRET",
+] as const;
+
+function forwardedWorkerEnv(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of FORWARDED_ENV_KEYS) {
+    const value = process.env[key];
+    if (typeof value === "string" && value.trim().length > 0) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 export function makeVibeCloudWorker(
   assets: HashedAssetDirectory,
+  cacheBucket: R2.Bucket,
   customDomain?: string,
 ) {
   return Workers.Worker("App", {
@@ -37,6 +59,8 @@ export function makeVibeCloudWorker(
         className: "VibeCloudStateDO",
         storage: "sqlite",
       }),
+      CACHE_BUCKET: cacheBucket,
+      ...forwardedWorkerEnv(),
     },
     workersDev: true,
     ...(customDomain ? { domain: customDomain } : {}),
@@ -89,7 +113,10 @@ export default Alchemy.Stack(
       throw new Error("Build apps/app first via `pnpm build` before running alchemy.run.ts");
     }
     const assets = hashAssetDirectory(distDir);
-    const app = yield* makeVibeCloudWorker(assets, customDomain).pipe(
+    const cacheBucket = yield* R2.Bucket("CacheBucket", {
+      forceDestroy: true,
+    }).pipe(Alchemy.AdoptPolicy.adopt(true));
+    const app = yield* makeVibeCloudWorker(assets, cacheBucket, customDomain).pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
     if (ctx.dev) {

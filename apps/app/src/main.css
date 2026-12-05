@@ -1,1 +1,104 @@
+@import "@repo/design-system/theme.css";
 @import "@repo/ui/styles.css";
+@source "./";
+
+:root {
+  color-scheme: light dark;
+}
+
+.light {
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  min-block-size: 100dvb;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+[data-num] {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-check-bar] {
+  display: flex;
+  gap: 2px;
+  height: 0.5rem;
+  width: 100%;
+}
+
+[data-check-bar] > span {
+  flex: 1 1 0;
+  min-width: 0.375rem;
+  border-radius: 2px;
+  background: var(--muted);
+}
+
+[data-check-bar] > span[data-stage="ok"] {
+  background: var(--ok);
+}
+
+[data-check-bar] > span[data-stage="run"] {
+  background: var(--brand);
+}
+
+[data-check-bar] > span[data-stage="fail"] {
+  background: var(--destructive);
+}
+
+[data-check-bar] > span[data-stage="cut"] {
+  background: var(--muted-foreground);
+}
+
+[data-check-bar] > span[data-stage="reused"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ok);
+}
+
+[data-pin] {
+  position: absolute;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-top: -1.5rem;
+  border-radius: 50% 50% 50% 2px;
+  background: var(--brand);
+  color: var(--primary-foreground);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.5rem;
+  text-align: center;
+  box-shadow: var(--shadow-md);
+}
+
+[data-pin][data-pin-done="true"] {
+  background: var(--ok);
+}
+
+body:has([data-composer]:focus-within) [data-tabbar] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

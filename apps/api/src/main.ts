@@ -1,10 +1,66 @@
 import http from "node:http";
 import { VIBECLOUD_API_PORT } from "@repo/contracts";
-import { createApiApp } from "./app.ts";
+import { createVibeCloudApiApp } from "./app.ts";
 
-const rawPort = Number(process.env.API_PORT ?? process.env.PORT ?? VIBECLOUD_API_PORT);
+const rawPort = Number(
+  process.env.VIBECLOUD_API_PORT ?? process.env.API_PORT ?? process.env.PORT ?? VIBECLOUD_API_PORT,
+);
 const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort < 65536 ? rawPort : VIBECLOUD_API_PORT;
-const app = createApiApp(port);
+const app = createVibeCloudApiApp({
+  env: {
+    ...process.env,
+    API_PORT: String(port),
+  },
+});
+
+async function writeResponseToNode(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  response: Response,
+): Promise<void> {
+  res.statusCode = response.status;
+  const setCookies = response.headers.getSetCookie();
+  response.headers.forEach((value, key) => {
+    if (key.toLowerCase() !== "set-cookie") {
+      res.setHeader(key, value);
+    }
+  });
+  if (setCookies.length > 0) {
+    res.setHeader("set-cookie", setCookies);
+  }
+  const contentType = response.headers.get("content-type") ?? "";
+  if (contentType.toLowerCase().includes("text/event-stream") && response.body) {
+    res.flushHeaders();
+    const reader = response.body.getReader();
+    let closed = false;
+    req.on("close", () => {
+      closed = true;
+      void reader.cancel();
+    });
+    try {
+      for (;;) {
+        if (closed) {
+          break;
+        }
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        if (value) {
+          res.write(Buffer.from(value));
+        }
+      }
+    } finally {
+      reader.releaseLock();
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+    return;
+  }
+  const out = Buffer.from(await response.arrayBuffer());
+  res.end(out);
+}
 
 const server = http.createServer((req, res) => {
   void (async () => {
@@ -28,19 +84,19 @@ const server = http.createServer((req, res) => {
       }
     }
     const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+    const abortController = new AbortController();
+    req.on("close", () => {
+      abortController.abort();
+    });
     const response = await app.handle(
       new Request(url, {
         method,
         headers,
+        signal: abortController.signal,
         ...(body ? { body } : {}),
       }),
     );
-    res.statusCode = response.status;
-    response.headers.forEach((value, key) => {
-      res.setHeader(key, value);
-    });
-    const out = Buffer.from(await response.arrayBuffer());
-    res.end(out);
+    await writeResponseToNode(req, res, response);
   })();
 });
 

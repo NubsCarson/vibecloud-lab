@@ -1,4 +1,17 @@
-import { createApiApp, type ApiApp } from "./app.ts";
+import {
+  createDurableObjectSqlDbStore,
+  type DurableObjectStorageLike,
+} from "@repo/db";
+import {
+  createVibeCloudApiApp,
+  type ApiApp,
+  type ApiEnvMap,
+} from "./app.ts";
+import {
+  createMemoryCacheBlobStore,
+  createR2CacheBlobStore,
+  type R2BucketLike,
+} from "./routes/cache.ts";
 
 export interface DurableObjectIdLike {
   toString(): string;
@@ -13,27 +26,76 @@ export interface DurableObjectNamespaceLike {
   get(id: DurableObjectIdLike): DurableObjectStubLike;
 }
 
+export interface DurableObjectStateLike {
+  readonly storage: DurableObjectStorageLike;
+}
+
 export interface AssetsFetcherLike {
   fetch(request: Request): Promise<Response>;
 }
 
 export interface VibeCloudWorkerEnv {
   readonly VIBECLOUD_STATE: DurableObjectNamespaceLike;
+  readonly CACHE_BUCKET?: R2BucketLike;
   readonly ASSETS?: AssetsFetcherLike;
+  readonly APP_BASE_URL?: string;
+  readonly MASTER_ENCRYPTION_KEY?: string;
+  readonly TRUSTED_CHECK_TOKEN?: string;
+  readonly VIBECLOUD_TRUSTED_CACHE_TOKEN?: string;
+  readonly STRIPE_SECRET_KEY?: string;
+  readonly STRIPE_WEBHOOK_SECRET?: string;
+}
+
+function extractWorkerEnv(env: VibeCloudWorkerEnv, fallbackOrigin: string): ApiEnvMap {
+  const out: Record<string, string | undefined> = {};
+  const keys: readonly (keyof VibeCloudWorkerEnv)[] = [
+    "APP_BASE_URL",
+    "MASTER_ENCRYPTION_KEY",
+    "TRUSTED_CHECK_TOKEN",
+    "VIBECLOUD_TRUSTED_CACHE_TOKEN",
+    "STRIPE_SECRET_KEY",
+    "STRIPE_WEBHOOK_SECRET",
+  ];
+  for (const key of keys) {
+    const value = env[key];
+    if (typeof value === "string" && value.length > 0) {
+      out[key] = value;
+    }
+  }
+  if (!out.APP_BASE_URL) {
+    out.APP_BASE_URL = fallbackOrigin;
+  }
+  return out;
 }
 
 export class VibeCloudStateDO {
+  private readonly state: DurableObjectStateLike;
+  private readonly env: VibeCloudWorkerEnv;
   private apiApp: ApiApp | undefined;
 
-  private ensureApp(): ApiApp {
+  constructor(state: DurableObjectStateLike, env: VibeCloudWorkerEnv) {
+    this.state = state;
+    this.env = env;
+  }
+
+  private ensureApp(requestOrigin: string): ApiApp {
     if (!this.apiApp) {
-      this.apiApp = createApiApp();
+      const db = createDurableObjectSqlDbStore(this.state.storage);
+      const blobStore = this.env.CACHE_BUCKET
+        ? createR2CacheBlobStore(this.env.CACHE_BUCKET)
+        : createMemoryCacheBlobStore();
+      this.apiApp = createVibeCloudApiApp({
+        db,
+        blobStore,
+        env: extractWorkerEnv(this.env, requestOrigin),
+      });
     }
     return this.apiApp;
   }
 
   async fetch(request: Request): Promise<Response> {
-    return await this.ensureApp().handle(request);
+    const origin = new URL(request.url).origin;
+    return await this.ensureApp(origin).handle(request);
   }
 }
 

@@ -1,12 +1,99 @@
 import { VIBECLOUD_API_PORT, type HealthResponse } from "@repo/contracts";
+import {
+  createNodeSqliteDbStore,
+  createOrgFieldCipher,
+  createVibeCloudRepositories,
+  type DbStore,
+  type OrgFieldCipher,
+  type VibeCloudRepositories,
+} from "@repo/db";
+import { resolveSessionContext } from "./middleware/index.ts";
+import {
+  createCacheRoutes,
+  createLocalFsCacheBlobStore,
+  createMemoryCacheBlobStore,
+  type CacheBlobStore,
+} from "./routes/cache.ts";
+import { createControlPlaneRouter, type ControlPlaneRouter } from "./routes/index.ts";
+
+const DEV_MASTER_KEY_FALLBACK = "vibecloud-local-dev-master-key-v1-32b";
+const DEV_TRUSTED_CHECK_TOKEN = "vibecloud-trusted-main-check-token";
+
+export type ApiEnvMap = Readonly<Record<string, string | undefined>>;
+
+export interface CreateVibeCloudApiAppOptions {
+  readonly db?: DbStore;
+  readonly blobStore?: CacheBlobStore;
+  readonly env?: ApiEnvMap;
+  readonly fetchImpl?: typeof fetch;
+  readonly maxOrgCacheQuotaBytes?: number;
+}
 
 export interface ApiApp {
   readonly port: number;
+  readonly db: DbStore;
+  readonly repos: VibeCloudRepositories;
+  readonly cipher: OrgFieldCipher;
+  readonly controlPlane: ControlPlaneRouter;
+  readonly seedTidewater: () => ReturnType<ControlPlaneRouter["seedTidewater"]>;
   readonly health: () => HealthResponse;
   handle(request: Request): Promise<Response>;
+  close(): void;
 }
 
-export function createApiApp(port = VIBECLOUD_API_PORT): ApiApp {
+function resolvePortNumber(env: ApiEnvMap): number {
+  const raw = Number(env.VIBECLOUD_API_PORT ?? env.API_PORT ?? env.PORT ?? VIBECLOUD_API_PORT);
+  return Number.isInteger(raw) && raw > 0 && raw < 65536 ? raw : VIBECLOUD_API_PORT;
+}
+
+function defaultBlobStore(env: ApiEnvMap, dbIsMemory: boolean): CacheBlobStore {
+  if (dbIsMemory) {
+    return createMemoryCacheBlobStore();
+  }
+  const cacheDir = env.CACHE_DIR?.trim() || ".cache/r2-artifacts";
+  try {
+    return createLocalFsCacheBlobStore(cacheDir);
+  } catch {
+    return createMemoryCacheBlobStore();
+  }
+}
+
+export function createVibeCloudApiApp(
+  options: CreateVibeCloudApiAppOptions = {},
+): ApiApp {
+  const env = options.env ?? process.env;
+  const ownsDb = !options.db;
+  const dbPath =
+    (env.VIBECLOUD_DATABASE_PATH ?? env.DATABASE_PATH)?.trim() || ".cache/vibecloud.sqlite";
+  const db = options.db ?? createNodeSqliteDbStore(dbPath);
+  const repos = createVibeCloudRepositories(db);
+  const masterKey = env.MASTER_ENCRYPTION_KEY?.trim() || DEV_MASTER_KEY_FALLBACK;
+  const cipher = createOrgFieldCipher(masterKey);
+  const port = resolvePortNumber(env);
+  const appBaseUrl = env.APP_BASE_URL?.trim() || "http://127.0.0.1:5174";
+  const blobStore = options.blobStore ?? defaultBlobStore(env, dbPath === ":memory:");
+  const trustedCheckToken =
+    (env.VIBECLOUD_TRUSTED_CACHE_TOKEN ?? env.TRUSTED_CHECK_TOKEN)?.trim() ||
+    DEV_TRUSTED_CHECK_TOKEN;
+
+  const controlPlane = createControlPlaneRouter({
+    repos,
+    cipher,
+    stripeKey: env.STRIPE_SECRET_KEY?.trim() || null,
+    stripeWebhookKey: env.STRIPE_WEBHOOK_SECRET?.trim() || null,
+    appBaseUrl,
+  });
+
+  const cacheRoutes = createCacheRoutes({
+    repos,
+    blobStore,
+    trustedCheckToken,
+    resolveOrgId: (request) => resolveSessionContext(request, repos)?.activeOrg?.id ?? null,
+    ...(options.maxOrgCacheQuotaBytes !== undefined
+      ? { maxOrgQuotaBytes: options.maxOrgCacheQuotaBytes }
+      : {}),
+  });
+
   const health = (): HealthResponse => ({
     ok: true,
     service: "vibecloud-api",
@@ -16,30 +103,49 @@ export function createApiApp(port = VIBECLOUD_API_PORT): ApiApp {
 
   return {
     port,
+    db,
+    repos,
+    cipher,
+    controlPlane,
+    seedTidewater: () => controlPlane.seedTidewater(),
     health,
-    handle(request: Request): Promise<Response> {
+    async handle(request: Request): Promise<Response> {
       const url = new URL(request.url);
       if (url.pathname === "/api/health" && request.method.toUpperCase() === "GET") {
-        return Promise.resolve(
-          new Response(JSON.stringify(health()), {
-            status: 200,
-            headers: {
-              "content-type": "application/json; charset=utf-8",
-              "cache-control": "no-store",
-              "x-content-type-options": "nosniff",
-            },
-          }),
-        );
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify({ error: "Not found" }), {
-          status: 404,
+        return new Response(JSON.stringify(health()), {
+          status: 200,
           headers: {
             "content-type": "application/json; charset=utf-8",
             "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
           },
-        }),
-      );
+        });
+      }
+
+      const cacheResponse = await cacheRoutes.handle(request);
+      if (cacheResponse) {
+        return cacheResponse;
+      }
+
+      const controlPlaneResponse = await controlPlane.handle(request);
+      if (controlPlaneResponse) {
+        return controlPlaneResponse;
+      }
+
+      return new Response(JSON.stringify({ error: "Not found" }), {
+        status: 404,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+        },
+      });
+    },
+    close(): void {
+      if (ownsDb) {
+        db.close();
+      }
     },
   };
 }
+
+export const createApiApp = createVibeCloudApiApp;
