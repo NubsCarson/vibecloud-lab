@@ -1,0 +1,44 @@
+{
+  "name": "@repo/app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p deploy/tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "test:deploy": "ALCHEMY_FAST_DISTILLED=1 vitest run -c deploy/vitest.config.ts"
+  },
+  "dependencies": {
+    "@repo/contracts": "workspace:*",
+    "@repo/design-system": "workspace:*",
+    "@repo/ui": "workspace:*",
+    "lucide-react": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/test": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "alchemy": "catalog:",
+    "effect": "catalog:",
+    "happy-dom": "catalog:",
+    "playwright": "1.65.0",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.3.0/vibestack-0.3.0.tgz",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

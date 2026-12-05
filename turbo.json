@@ -1,0 +1,92 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "globalPassThroughEnv": ["QUINT_HOME", "ALCHEMY_FAST_DISTILLED"],
+  "globalDependencies": [
+    ".nvmrc",
+    "pnpm-workspace.yaml",
+    "tsconfig.base.json"
+  ],
+  "tasks": {
+    "gen": {
+      "inputs": ["$TURBO_DEFAULT$", "!spec/**/*.proof.dfy", "$TURBO_ROOT$/.cache/toolchain.json"],
+      "outputs": ["gen/**", "generated/**"]
+    },
+    "build": {
+      "dependsOn": ["//#gen", "^build"],
+      "outputs": ["dist/**", "generated/**"]
+    },
+    "typecheck": {
+      "dependsOn": ["//#gen", "^build"],
+      "outputs": [".cache/tsbuildinfo/**"]
+    },
+    "@repo/app#typecheck": {
+      "dependsOn": ["//#gen", "^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/alchemy.run.ts"],
+      "outputs": [".cache/tsbuildinfo/**"]
+    },
+    "test": {
+      "dependsOn": ["//#gen", "^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.cache/toolchain.json"],
+      "outputs": []
+    },
+    "test:deploy": {
+      "dependsOn": ["build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/alchemy.run.ts",
+        "$TURBO_ROOT$/apps/api/src/**",
+        "$TURBO_ROOT$/packages/db/src/**",
+        "$TURBO_ROOT$/packages/domain/src/**",
+        "$TURBO_ROOT$/packages/contracts/src/**"
+      ],
+      "outputs": [],
+      "env": ["ALCHEMY_DEV", "ALCHEMY_TEST_DEV", "ALCHEMY_TEST_STAGE"]
+    },
+    "//#gen": {
+      "env": ["!VITE_*"],
+      "inputs": ["spec/**", "!spec/lock.json", "!spec/**/*.proof.dfy", "package.json", ".cache/toolchain.json"],
+      "outputs": ["gen/**"]
+    },
+    "//#lint:js": {
+      "dependsOn": ["//#gen", "@repo/design-system#build", "@repo/app#typecheck"],
+      "inputs": [
+        "apps/**",
+        "packages/**",
+        "alchemy.run.ts",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated}/**",
+        "!**/.DS_Store",
+        "!**/*.{md,dfy,qnt,jsonl,png,svg,ico,woff2}",
+        "!**/spec/**",
+        "!gen/**",
+        "package.json",
+        "pnpm-workspace.yaml",
+        "tsconfig.json",
+        "tsconfig.base.json",
+        "*.config.js",
+        "*.config.ts"
+      ],
+      "outputs": [".cache/eslint"]
+    },
+    "//#lint:css": {
+      "inputs": [
+        "apps/**/*.css",
+        "packages/**/*.css",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated}/**",
+        "!**/.DS_Store",
+        "stylelint.config.js",
+        "package.json",
+        "pnpm-workspace.yaml"
+      ],
+      "outputs": [".cache/stylelint"]
+    },
+    "dev": {
+      "dependsOn": ["//#gen", "^build"],
+      "cache": false,
+      "persistent": true
+    },
+    "@repo/design-system#build": {
+      "dependsOn": ["^build"],
+      "outputs": ["generated/**", "design.md"]
+    }
+  }
+}
