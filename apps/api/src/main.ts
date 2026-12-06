@@ -1,6 +1,23 @@
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { VIBECLOUD_API_PORT } from "@repo/contracts";
 import { createVibeCloudApiApp } from "./app.ts";
+
+function loadRepoEnvFiles(repoRoot: string): void {
+  for (const fileName of [".env.local", ".env"]) {
+    const envPath = path.join(repoRoot, fileName);
+    if (fs.existsSync(envPath)) {
+      try {
+        process.loadEnvFile(envPath);
+      } catch {
+        continue;
+      }
+    }
+  }
+}
+
+loadRepoEnvFiles(path.resolve(import.meta.dirname, "../../.."));
 
 const rawPort = Number(
   process.env.VIBECLOUD_API_PORT ?? process.env.API_PORT ?? process.env.PORT ?? VIBECLOUD_API_PORT,

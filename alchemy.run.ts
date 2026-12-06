@@ -13,6 +13,21 @@ import {
   verifyDeploymentEndpoints,
 } from "vibestack/alchemy";
 
+function loadRepoEnvFiles(repoRoot: string): void {
+  for (const fileName of [".env.local", ".env"]) {
+    const envPath = path.join(repoRoot, fileName);
+    if (fs.existsSync(envPath)) {
+      try {
+        process.loadEnvFile(envPath);
+      } catch {
+        continue;
+      }
+    }
+  }
+}
+
+loadRepoEnvFiles(import.meta.dirname);
+
 const appDir = path.resolve(import.meta.dirname, "apps/app");
 const distDir = path.join(appDir, "dist");
 const workerEntry = path.resolve(import.meta.dirname, "apps/api/src/worker.ts");
