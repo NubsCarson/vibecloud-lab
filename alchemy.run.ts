@@ -39,6 +39,10 @@ const FORWARDED_ENV_KEYS = [
   "VIBECLOUD_TRUSTED_CACHE_TOKEN",
   "STRIPE_SECRET_KEY",
   "STRIPE_WEBHOOK_SECRET",
+  "OPENROUTER_API_KEY",
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GEMINI_API_KEY",
   "GITHUB_CLIENT_ID",
   "GITHUB_CLIENT_SECRET",
   "GOOGLE_CLIENT_ID",
@@ -64,7 +68,7 @@ function forwardedWorkerEnv(): Record<string, string> {
 
 export function makeVibeCloudWorker(
   assets: HashedAssetDirectory,
-  cacheBucket: R2.Bucket,
+  cacheBucket?: R2.Bucket,
   customDomain?: string,
 ) {
   return Workers.Worker("App", {
@@ -84,7 +88,7 @@ export function makeVibeCloudWorker(
         className: "VibeCloudStateDO",
         storage: "sqlite",
       }),
-      CACHE_BUCKET: cacheBucket,
+      ...(cacheBucket ? { CACHE_BUCKET: cacheBucket } : {}),
       ...forwardedWorkerEnv(),
     },
     workersDev: true,
@@ -138,9 +142,12 @@ export default Alchemy.Stack(
       throw new Error("Build apps/app first via `pnpm build` before running alchemy.run.ts");
     }
     const assets = hashAssetDirectory(distDir);
-    const cacheBucket = yield* R2.Bucket("CacheBucket", {
-      forceDestroy: true,
-    }).pipe(Alchemy.AdoptPolicy.adopt(true));
+    const useR2 = ctx.dev || process.env.VIBECLOUD_R2_ENABLED === "1";
+    const cacheBucket = useR2
+      ? yield* R2.Bucket("CacheBucket", {
+          forceDestroy: true,
+        }).pipe(Alchemy.AdoptPolicy.adopt(true))
+      : undefined;
     const app = yield* makeVibeCloudWorker(assets, cacheBucket, customDomain).pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
