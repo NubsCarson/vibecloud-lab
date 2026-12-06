@@ -28,6 +28,8 @@ import type {
   HealthResponse,
   Invite,
   IssueDealKeyRequest,
+  ManagedBackendOverview,
+  ManagedBackendProvisionResult,
   Member,
   NotificationChannel,
   NotificationPrefs,
@@ -83,6 +85,8 @@ export interface ProjectWorkspaceState {
   readonly cleanupSavings: readonly CleanupSaving[];
   readonly totalSavedCents: number;
   readonly lastExport: ExportBundleManifest | null;
+  readonly backendOverview: ManagedBackendOverview | null;
+  readonly lastProvisionedBackend: ManagedBackendProvisionResult | null;
 }
 
 export interface VibeCloudSnapshot {
@@ -166,6 +170,7 @@ export interface VibeCloudStore {
   readonly rollbackProduction: (targetVersion: number) => Promise<void>;
   readonly triggerAppBuild: (input: { readonly platform: AppBuildPlatform; readonly action: "build" | "submit" | "toggle_checklist" | "device_session"; readonly checklistItemId?: string; readonly passkeyVerified?: boolean }) => Promise<void>;
   readonly exportProjectBundle: (projectId?: string) => Promise<ExportBundleManifest | null>;
+  readonly provisionProjectBackend: (projectId?: string) => Promise<ManagedBackendProvisionResult | null>;
   readonly upsertProjectSecret: (input: UpsertEnvEntryRequest) => Promise<void>;
   readonly deleteProjectSecret: (name: string, env: "preview" | "production") => Promise<void>;
   readonly reapContainers: (projectId?: string) => Promise<void>;
@@ -239,6 +244,8 @@ export const DEFAULT_PROJECT_DATA: ProjectWorkspaceState = {
   cleanupSavings: [],
   totalSavedCents: 0,
   lastExport: null,
+  backendOverview: null,
+  lastProvisionedBackend: null,
 };
 
 const ROLE_DEFAULT_PERMS: Readonly<Record<Role, readonly Permission[]>> = {

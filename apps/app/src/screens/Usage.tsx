@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { BILLING_CONSTANTS, type BillingSummary, type UsageLineItem } from "@repo/contracts";
+import {
+  BILLING_CONSTANTS,
+  type BillingSummary,
+  type ManagedBackendOverview,
+  type UsageLineItem,
+} from "@repo/contracts";
 import {
   Alert,
   Badge,
@@ -389,11 +394,17 @@ function UsageReceiptCard({
 
 interface UsageSidebarProps {
   readonly billing: BillingSummary;
+  readonly backendOverview: ManagedBackendOverview | null;
   readonly canSetCaps: boolean;
   readonly onEditProjectCap: (projectId: string, capCents: number) => void;
 }
 
-function UsageSidebarColumn({ billing, canSetCaps, onEditProjectCap }: UsageSidebarProps) {
+function UsageSidebarColumn({
+  billing,
+  backendOverview,
+  canSetCaps,
+  onEditProjectCap,
+}: UsageSidebarProps) {
   return (
     <div className="flex flex-col gap-4">
       <Card className="p-4">
@@ -435,6 +446,45 @@ function UsageSidebarColumn({ billing, canSetCaps, onEditProjectCap }: UsageSide
           )}
         </CardContent>
       </Card>
+
+      {backendOverview && (
+        <Card className="p-4">
+          <CardHeader className="pb-2">
+            <CardTitle>Managed backend</CardTitle>
+            <CardDescription>
+              VibeAI gateway (Provider | 20% Markup | You pay) and end-user app checkout.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="gap-2 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">VibeAI provider</span>
+              <span data-num="" className="font-medium text-foreground">
+                {formatUsd(backendOverview.aiUsage.providerCents)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">20% markup</span>
+              <span data-num="" className="font-medium text-foreground">
+                {formatUsd(backendOverview.aiUsage.markupCents)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between border-t border-border pt-1.5">
+              <span className="font-medium text-foreground">VibeAI you pay</span>
+              <span data-num="" className="font-semibold text-foreground">
+                {formatUsd(backendOverview.aiUsage.totalCents)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-muted-foreground">
+                App checkout ({backendOverview.billing.activeEntitlements} active)
+              </span>
+              <span data-num="" className="font-medium text-foreground">
+                {formatUsd(backendOverview.billing.revenueCents)}
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="p-4">
         <CardHeader className="pb-2">
@@ -768,7 +818,12 @@ export function UsageScreen({ snapshot, store }: ScreenProps) {
             }}
           />
         </div>
-        <UsageSidebarColumn billing={billing} canSetCaps={canSetCaps} onEditProjectCap={openCapModal} />
+        <UsageSidebarColumn
+          billing={billing}
+          backendOverview={snapshot.projectData.backendOverview}
+          canSetCaps={canSetCaps}
+          onEditProjectCap={openCapModal}
+        />
       </div>
 
       <UsageDialogs

@@ -46,7 +46,8 @@ export function checkFetchMetadata(request: Request): Response | null {
   if (
     FETCH_METADATA_EXEMPT_PATHS.includes(pathname) ||
     pathname.startsWith("/api/review/") ||
-    pathname.startsWith("/api/device/")
+    pathname.startsWith("/api/device/") ||
+    pathname.startsWith("/v1/apps/")
   ) {
     return null;
   }

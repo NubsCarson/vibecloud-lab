@@ -28,6 +28,8 @@ import type {
   HealthResponse,
   Invite,
   IssueDealKeyRequest,
+  ManagedBackendOverview,
+  ManagedBackendProvisionResult,
   Member,
   NotificationChannel,
   NotificationPrefs,
@@ -149,6 +151,8 @@ export interface VibeCloudApiClient {
   postClientReviewPin(token: string, input: CreateReviewPinRequest): Promise<ClientReviewBundle>;
   postClientReviewVerdict(token: string, input: ReviewVerdictRequest): Promise<ClientReviewBundle>;
   getProjectHosting(projectId: string): Promise<ProjectHostingResponse>;
+  getProjectBackendOverview(projectId: string): Promise<ManagedBackendOverview>;
+  provisionProjectBackend(projectId: string): Promise<ManagedBackendProvisionResult>;
   deployPreview(projectId: string, threadId?: string): Promise<Deployment>;
   promoteProduction(projectId: string, input: PromoteProductionRequest): Promise<{ readonly deployment: Deployment; readonly approvalSpent: boolean }>;
   rollbackProduction(projectId: string, input: RollbackProductionRequest): Promise<Deployment>;
@@ -431,6 +435,17 @@ function createShipAgentsAdminApi(fetchFn: typeof fetch) {
       requestJson<ProjectHostingResponse>(
         fetchFn,
         `/api/projects/${encodeURIComponent(projectId)}/hosting`,
+      ),
+    getProjectBackendOverview: (projectId: string) =>
+      requestJson<ManagedBackendOverview>(
+        fetchFn,
+        `/api/projects/${encodeURIComponent(projectId)}/backend/overview`,
+      ),
+    provisionProjectBackend: (projectId: string) =>
+      requestJson<ManagedBackendProvisionResult>(
+        fetchFn,
+        `/api/projects/${encodeURIComponent(projectId)}/backend/provision`,
+        { method: "POST" },
       ),
     deployPreview: async (projectId: string, threadId?: string) =>
       unwrapObject<Deployment>(

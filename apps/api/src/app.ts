@@ -103,6 +103,7 @@ export function createVibeCloudApiApp(
   const controlPlane = createControlPlaneRouter({
     repos,
     cipher,
+    blobStore,
     stripeKey: env.STRIPE_SECRET_KEY?.trim() || null,
     stripeWebhookKey: env.STRIPE_WEBHOOK_SECRET?.trim() || null,
     appBaseUrl,
@@ -111,6 +112,12 @@ export function createVibeCloudApiApp(
       GITHUB_CLIENT_SECRET: env.GITHUB_CLIENT_SECRET,
       GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID,
       GOOGLE_CLIENT_SECRET: env.GOOGLE_CLIENT_SECRET,
+    },
+    aiEnv: {
+      OPENROUTER_API_KEY: env.OPENROUTER_API_KEY,
+      OPENAI_API_KEY: env.OPENAI_API_KEY,
+      ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY,
+      GEMINI_API_KEY: env.GEMINI_API_KEY,
     },
     emailAdapter,
     containerExecutor,

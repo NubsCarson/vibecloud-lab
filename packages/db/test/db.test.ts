@@ -10,7 +10,7 @@ import {
 } from "../src/index.ts";
 
 describe("@repo/db VibeCloud schema, cipher, and Durable Object adapter", () => {
-  test("creates all 31 tables and executes identity, billing, infra, cache LRU, and workspace CRUD", () => {
+  test("creates all 38 tables and executes identity, billing, infra, cache LRU, workspace, and managed backend CRUD", () => {
     const db = createNodeSqliteDbStore(":memory:");
     try {
       const tables = db
@@ -18,10 +18,17 @@ describe("@repo/db VibeCloud schema, cipher, and Durable Object adapter", () => 
           "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC",
         )
         .map((row) => row.name);
-      expect(tables).toHaveLength(31);
+      expect(tables).toHaveLength(38);
       expect(tables).toContain("billing_wallets");
       expect(tables).toContain("cache_artifacts");
       expect(tables).toContain("review_pins");
+      expect(tables).toContain("project_backend_configs");
+      expect(tables).toContain("vibe_db_rows");
+      expect(tables).toContain("vibe_storage_objects");
+      expect(tables).toContain("vibe_auth_users");
+      expect(tables).toContain("vibe_ai_requests");
+      expect(tables).toContain("vibe_billing_plans");
+      expect(tables).toContain("vibe_billing_entitlements");
 
       const repos = createVibeCloudRepositories(db);
       const user = repos.users.upsert({

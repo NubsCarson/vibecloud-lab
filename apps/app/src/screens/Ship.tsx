@@ -11,7 +11,12 @@ import {
   ShieldAlert,
   Smartphone,
 } from "lucide-react";
-import type { AppBuildPlatform, AppBuildTarget } from "@repo/contracts";
+import type {
+  AppBuildPlatform,
+  AppBuildTarget,
+  ManagedBackendOverview,
+  ManagedBackendProvisionResult,
+} from "@repo/contracts";
 import {
   Alert,
   Badge,
@@ -132,6 +137,96 @@ function NativeTargetCard({
           ))}
         </ul>
       </div>
+    </Card>
+  );
+}
+
+function formatStorageSize(bytes: number): string {
+  if (bytes >= 1_048_576) {
+    return `${(bytes / 1_048_576).toFixed(1)} MB`;
+  }
+  if (bytes >= 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${String(bytes)} B`;
+}
+
+function ManagedBackendSummaryCard({
+  overview,
+  provisioned,
+  canBuild,
+  busy,
+  onProvision,
+}: {
+  readonly overview: ManagedBackendOverview | null;
+  readonly provisioned: ManagedBackendProvisionResult | null;
+  readonly canBuild: boolean;
+  readonly busy: boolean;
+  readonly onProvision: () => void;
+}) {
+  return (
+    <Card className="gap-3 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <StatusDot tone={overview?.provisioned ? "ok" : "off"} />
+          <h3 className="text-sm font-semibold text-foreground">Managed App Backend</h3>
+          {overview?.keyHint && (
+            <Badge variant="outline" className="font-mono text-xs">
+              {overview.keyHint}
+            </Badge>
+          )}
+        </div>
+        {canBuild && (
+          <Button variant="outline" size="sm" loading={busy} onClick={onProvision}>
+            {overview?.provisioned ? "View backend keys" : "Provision backend"}
+          </Button>
+        )}
+      </div>
+
+      {overview ? (
+        <div className="grid grid-cols-2 gap-2.5 text-xs md:grid-cols-4">
+          <div className="flex flex-col gap-0.5 rounded-md border border-border bg-background p-2.5">
+            <span className="text-muted-foreground">VibeDB</span>
+            <span data-num="" className="font-semibold text-foreground">
+              {overview.tables.length} tables · {overview.totalRows} rows
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5 rounded-md border border-border bg-background p-2.5">
+            <span className="text-muted-foreground">VibeAuth</span>
+            <span data-num="" className="font-semibold text-foreground">
+              {overview.userCount} end user{overview.userCount === 1 ? "" : "s"}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5 rounded-md border border-border bg-background p-2.5">
+            <span className="text-muted-foreground">R2 Storage</span>
+            <span data-num="" className="font-semibold text-foreground">
+              {overview.storageObjectCount} obj · {formatStorageSize(overview.storageTotalBytes)}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5 rounded-md border border-border bg-background p-2.5">
+            <span className="text-muted-foreground">VibeAI &amp; Checkout</span>
+            <span data-num="" className="font-semibold text-foreground">
+              {formatUsd(overview.aiUsage.totalCents)} AI · {formatUsd(overview.billing.revenueCents)} rev
+            </span>
+            <span data-num="" className="text-muted-foreground">
+              {formatUsd(overview.aiUsage.providerCents)} provider +{" "}
+              {formatUsd(overview.aiUsage.markupCents)} 20% markup
+            </span>
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Built-in VibeDB, VibeAuth, R2 Storage, 20% VibeAI gateway, and VibeBilling ready to provision in one click.
+        </p>
+      )}
+
+      {provisioned && (
+        <div className="rounded-md border border-border bg-muted/40 p-2.5 font-mono text-xs text-muted-foreground">
+          <div className="text-foreground">VIBECLOUD_AI_BASE_URL={provisioned.aiBaseUrl}</div>
+          <div>VIBECLOUD_DB_URL={provisioned.dbUrl}</div>
+          <div>VIBECLOUD_AUTH_URL={provisioned.authUrl}</div>
+        </div>
+      )}
     </Card>
   );
 }
@@ -335,6 +430,14 @@ function WebHostingSection({
           ))}
         </Card>
       </div>
+
+      <ManagedBackendSummaryCard
+        overview={projectData.backendOverview}
+        provisioned={projectData.lastProvisionedBackend}
+        canBuild={canBuild}
+        busy={busy}
+        onProvision={() => void store.provisionProjectBackend()}
+      />
 
       {projectData.lastExport && (
         <Card className="gap-3 border-ok/40 p-4">

@@ -56,6 +56,10 @@ export interface VibeCloudWorkerEnv {
   readonly CLOUDFLARE_API_TOKEN?: string;
   readonly CLOUDFLARE_ACCOUNT_ID?: string;
   readonly VIBECLOUD_DISPATCH_NAMESPACE?: string;
+  readonly OPENROUTER_API_KEY?: string;
+  readonly OPENAI_API_KEY?: string;
+  readonly ANTHROPIC_API_KEY?: string;
+  readonly GEMINI_API_KEY?: string;
 }
 
 function extractWorkerEnv(env: VibeCloudWorkerEnv, fallbackOrigin: string): ApiEnvMap {
@@ -79,6 +83,10 @@ function extractWorkerEnv(env: VibeCloudWorkerEnv, fallbackOrigin: string): ApiE
     "CLOUDFLARE_API_TOKEN",
     "CLOUDFLARE_ACCOUNT_ID",
     "VIBECLOUD_DISPATCH_NAMESPACE",
+    "OPENROUTER_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY",
   ];
   for (const key of keys) {
     const value = env[key];
@@ -126,7 +134,11 @@ export class VibeCloudStateDO {
 export default {
   async fetch(request: Request, env: VibeCloudWorkerEnv): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/v8/")) {
+    if (
+      url.pathname.startsWith("/api/") ||
+      url.pathname.startsWith("/v8/") ||
+      url.pathname.startsWith("/v1/")
+    ) {
       const id = env.VIBECLOUD_STATE.idFromName("primary");
       return await env.VIBECLOUD_STATE.get(id).fetch(request);
     }

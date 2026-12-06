@@ -36,6 +36,18 @@ export {
   type ProjectRecord,
 } from "./repos-infra.ts";
 export {
+  createManagedBackendRepositories,
+  type ProjectBackendConfigRecord,
+  type VibeAiRequestRecord,
+  type VibeAiUsageAggregate,
+  type VibeAuthUserRecord,
+  type VibeBillingEntitlementRecord,
+  type VibeBillingPlanRecord,
+  type VibeDbRowRecord,
+  type VibeDbTableStatRecord,
+  type VibeStorageObjectRecord,
+} from "./repos-managed-backend.ts";
+export {
   createWorkspaceRepositories,
   type ApprovalRecord,
   type ChatMessageRecord,

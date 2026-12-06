@@ -442,6 +442,89 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     ask_first_matrix_json TEXT NOT NULL DEFAULT '{}',
     updated_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS project_backend_configs (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    app_key_hash TEXT NOT NULL UNIQUE,
+    app_key_enc TEXT NOT NULL,
+    key_hint TEXT NOT NULL,
+    jwt_signing_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_project_backend_org ON project_backend_configs (org_id)`,
+  `CREATE TABLE IF NOT EXISTS vibe_db_rows (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    table_name TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_vibe_db_rows_proj_table ON vibe_db_rows (project_id, table_name, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS vibe_storage_objects (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    object_key TEXT NOT NULL,
+    storage_key TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (project_id, object_key)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_vibe_storage_proj ON vibe_storage_objects (project_id, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS vibe_auth_users (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (project_id, email)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_vibe_auth_users_proj ON vibe_auth_users (project_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS vibe_ai_requests (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    meter TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    provider_cents INTEGER NOT NULL DEFAULT 0,
+    markup_cents INTEGER NOT NULL DEFAULT 0,
+    total_cents INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_vibe_ai_requests_proj ON vibe_ai_requests (project_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS vibe_billing_plans (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    slug TEXT NOT NULL,
+    name TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    interval TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (project_id, slug)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_vibe_billing_plans_proj ON vibe_billing_plans (project_id, created_at ASC)`,
+  `CREATE TABLE IF NOT EXISTS vibe_billing_entitlements (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    plan_slug TEXT NOT NULL,
+    plan_name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    amount_cents INTEGER NOT NULL,
+    interval TEXT NOT NULL,
+    checkout_session_id TEXT,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_vibe_billing_entitlements_proj ON vibe_billing_entitlements (project_id, email, created_at DESC)`,
 ];
 
 export const SCHEMA_SQL = `${SCHEMA_STATEMENTS.join(";\n")};\n`;

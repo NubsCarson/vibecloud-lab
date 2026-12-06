@@ -15,7 +15,10 @@ import {
   type RealtimeHub,
 } from "../middleware/index.ts";
 import { createBillingRoutes } from "./billing.ts";
+import { createMemoryCacheBlobStore, type CacheBlobStore } from "./cache.ts";
 import { createIdentityRoutes } from "./identity.ts";
+import { createManagedBackendRoutes } from "./managed-backend.ts";
+import type { ManagedBackendAiEnv } from "./managed-backend-ai.ts";
 import { createProjectsRoutes } from "./projects.ts";
 import { createWorkspaceRoutes } from "./workspace.ts";
 
@@ -29,17 +32,24 @@ export {
   type IdentityRouteDeps,
   type RouteHandler,
 } from "./identity.ts";
+export {
+  createManagedBackendRoutes,
+  type ManagedBackendRouteDeps,
+} from "./managed-backend.ts";
+export type { ManagedBackendAiEnv } from "./managed-backend-ai.ts";
 export { createProjectsRoutes, mapProjectDto, type ProjectsRouteDeps } from "./projects.ts";
 export { createWorkspaceRoutes, type WorkspaceRouteDeps } from "./workspace.ts";
 
 export interface ControlPlaneRouterDeps {
   readonly repos: VibeCloudRepositories;
   readonly cipher: OrgFieldCipher;
+  readonly blobStore?: CacheBlobStore;
   readonly hub?: RealtimeHub;
   readonly stripeKey?: string | null;
   readonly stripeWebhookKey?: string | null;
   readonly appBaseUrl?: string;
   readonly oauthEnv?: OAuthEnvMap;
+  readonly aiEnv?: ManagedBackendAiEnv;
   readonly emailAdapter?: EmailDeliveryAdapter;
   readonly challengeStore?: WebAuthnChallengeStore;
   readonly oauthStateStore?: OAuthStateStore;
@@ -75,6 +85,16 @@ export function createControlPlaneRouter(deps: ControlPlaneRouterDeps): ControlP
     stripeWebhookKey: deps.stripeWebhookKey,
     appBaseUrl: deps.appBaseUrl,
   });
+  const managedBackendRoutes = createManagedBackendRoutes({
+    repos: deps.repos,
+    cipher: deps.cipher,
+    blobStore: deps.blobStore ?? createMemoryCacheBlobStore(),
+    hub,
+    appBaseUrl: deps.appBaseUrl,
+    stripeKey: deps.stripeKey,
+    aiEnv: deps.aiEnv,
+    fetchImpl: deps.fetchImpl,
+  });
   const projectsRoutes = createProjectsRoutes({
     repos: deps.repos,
     cipher: deps.cipher,
@@ -92,6 +112,7 @@ export function createControlPlaneRouter(deps: ControlPlaneRouterDeps): ControlP
     authRoutes,
     identityRoutes,
     billingRoutes,
+    managedBackendRoutes,
     projectsRoutes,
     workspaceRoutes,
   ];
@@ -104,7 +125,10 @@ export function createControlPlaneRouter(deps: ControlPlaneRouterDeps): ControlP
       if (csrfRejection) {
         return csrfRejection;
       }
-      const session = resolveSessionContext(request, deps.repos);
+      const pathname = new URL(request.url).pathname;
+      const session = pathname.startsWith("/v1/apps/")
+        ? null
+        : resolveSessionContext(request, deps.repos);
       for (const handler of handlers) {
         const response = await handler.handle(request, session);
         if (response) {

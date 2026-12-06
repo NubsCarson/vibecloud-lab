@@ -3,6 +3,7 @@ import type {
   CreateProjectRequest,
   CreateReviewPinRequest,
   ExportBundleManifest,
+  ManagedBackendProvisionResult,
   Project,
   ReviewVerdictRequest,
   UpsertEnvEntryRequest,
@@ -31,7 +32,7 @@ export async function loadProjectWorkspaceData(
   store: WorkspaceStoreAccess,
   projectId: string,
 ): Promise<void> {
-  const [chatRes, prdRes, checksRes, designRes, hostingRes, secretsRes, machinesRes] =
+  const [chatRes, prdRes, checksRes, designRes, hostingRes, secretsRes, machinesRes, backendRes] =
     await Promise.allSettled([
       api.getProjectChat(projectId),
       api.getProjectPrd(projectId),
@@ -40,6 +41,7 @@ export async function loadProjectWorkspaceData(
       api.getProjectHosting(projectId),
       api.getProjectSecrets(projectId),
       api.getProjectMachines(projectId),
+      api.getProjectBackendOverview(projectId),
     ]);
 
   const prev = store.getState().projectData;
@@ -77,6 +79,7 @@ export async function loadProjectWorkspaceData(
       containers: machines?.containers ?? prev.containers,
       cleanupSavings: machines?.savings ?? prev.cleanupSavings,
       totalSavedCents: machines?.totalSavedCents ?? prev.totalSavedCents,
+      backendOverview: backendRes.status === "fulfilled" ? backendRes.value : prev.backendOverview,
     },
   });
 }
@@ -484,6 +487,31 @@ function createShipActions(api: VibeCloudApiClient, store: WorkspaceStoreAccess)
         return bundle;
       } catch (err) {
         store.setState({ busy: false, errorAlert: errMsg(err, "Export failed") });
+        return null;
+      }
+    },
+    provisionProjectBackend: async (
+      explicitProjectId?: string,
+    ): Promise<ManagedBackendProvisionResult | null> => {
+      const projectId = explicitProjectId ?? activeProjectOf(store.getState())?.id;
+      if (!projectId) return null;
+      store.setState({ busy: true, errorAlert: null });
+      try {
+        const provisioned = await api.provisionProjectBackend(projectId);
+        const overview = await api.getProjectBackendOverview(projectId).catch(() => null);
+        const prev = store.getState().projectData;
+        store.setState({
+          projectData: {
+            ...prev,
+            ...(overview ? { backendOverview: overview } : {}),
+            lastProvisionedBackend: provisioned,
+          },
+          busy: false,
+          toast: "Managed backend provisioned (VibeDB, VibeAuth, R2, VibeAI, VibeBilling)",
+        });
+        return provisioned;
+      } catch (err) {
+        store.setState({ busy: false, errorAlert: errMsg(err, "Backend provisioning failed") });
         return null;
       }
     },

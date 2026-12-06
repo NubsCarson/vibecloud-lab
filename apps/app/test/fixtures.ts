@@ -843,6 +843,62 @@ export function createMockApiHarness(options: MockApiOptions = {}): MockApiHarne
         targets: [],
         deviceSessions: [],
       }),
+    getProjectBackendOverview: (projectId: string) =>
+      Promise.resolve({
+        projectId,
+        provisioned: true,
+        keyHint: "vc_app_1234...abcd",
+        dbUrl: `https://api.vibecloud.example/v1/apps/${projectId}/db`,
+        authUrl: `https://api.vibecloud.example/v1/apps/${projectId}/auth`,
+        storageUrl: `https://api.vibecloud.example/v1/apps/${projectId}/storage`,
+        aiBaseUrl: `https://api.vibecloud.example/v1/apps/${projectId}/ai`,
+        billingUrl: `https://api.vibecloud.example/v1/apps/${projectId}/billing`,
+        tables: [{ table: "bookings", rowCount: 14, updatedAt: NOW }],
+        totalRows: 14,
+        userCount: 6,
+        storageObjectCount: 3,
+        storageTotalBytes: 24_576,
+        aiUsage: {
+          requestCount: 12,
+          ownKeyRequests: 2,
+          promptTokens: 4800,
+          completionTokens: 2100,
+          providerCents: 100,
+          markupCents: 20,
+          totalCents: 120,
+        },
+        billing: {
+          plans: [
+            {
+              id: "vplan_pro",
+              projectId,
+              slug: "pro",
+              name: "Pro Plan",
+              amountCents: 1900,
+              interval: "month" as const,
+              createdAt: NOW,
+            },
+          ],
+          checkoutCount: 2,
+          activeEntitlements: 2,
+          revenueCents: 3800,
+        },
+      }),
+    provisionProjectBackend: (projectId: string) =>
+      Promise.resolve({
+        projectId,
+        appKey: "vc_app_1234567890abcdef1234567890abcdef1234567890abcd",
+        dbUrl: `https://api.vibecloud.example/v1/apps/${projectId}/db`,
+        authUrl: `https://api.vibecloud.example/v1/apps/${projectId}/auth`,
+        storageUrl: `https://api.vibecloud.example/v1/apps/${projectId}/storage`,
+        aiBaseUrl: `https://api.vibecloud.example/v1/apps/${projectId}/ai`,
+        billingUrl: `https://api.vibecloud.example/v1/apps/${projectId}/billing`,
+        envVars: {
+          VIBECLOUD_PROJECT_ID: projectId,
+          VIBECLOUD_APP_KEY: "vc_app_1234567890abcdef1234567890abcdef1234567890abcd",
+        },
+        provisionedAt: NOW,
+      }),
     deployPreview: () => Promise.resolve(deployments[0]),
     promoteProduction: (_projectId, input) => {
       approvals = approvals.map((a) =>

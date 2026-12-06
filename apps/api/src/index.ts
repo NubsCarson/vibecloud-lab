@@ -50,6 +50,9 @@ export {
 } from "./routes/cache.ts";
 export {
   createControlPlaneRouter,
+  createManagedBackendRoutes,
   type ControlPlaneRouter,
   type ControlPlaneRouterDeps,
+  type ManagedBackendAiEnv,
+  type ManagedBackendRouteDeps,
 } from "./routes/index.ts";
