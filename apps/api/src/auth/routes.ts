@@ -13,6 +13,22 @@ import {
 } from "@repo/domain";
 import { z } from "zod";
 import {
+  base64UrlToBytes,
+  buildOAuthAuthorizationUrl,
+  createEmailDeliveryAdapter,
+  createOAuthStateStore,
+  createWebAuthnChallengeStore,
+  exchangeOAuthCode,
+  generatePkcePair,
+  resolveOAuthProviderConfig,
+  verifyWebAuthnAssertion,
+  type EmailDeliveryAdapter,
+  type OAuthEnvMap,
+  type OAuthStateStore,
+  type SupportedOAuthProvider,
+  type WebAuthnChallengeStore,
+} from "../adapters/index.ts";
+import {
   buildAuthMeResponse,
   buildClearSessionCookie,
   buildSessionSetCookie,
@@ -35,10 +51,23 @@ export interface AuthRouteDeps {
   readonly cipher: OrgFieldCipher;
   readonly hub: RealtimeHub;
   readonly appBaseUrl?: string;
+  readonly oauthEnv?: OAuthEnvMap;
+  readonly emailAdapter?: EmailDeliveryAdapter;
+  readonly challengeStore?: WebAuthnChallengeStore;
+  readonly oauthStateStore?: OAuthStateStore;
+  readonly fetchImpl?: typeof fetch;
 }
 
 export interface AuthRoutesHandler {
   handle(request: Request, session: AuthenticatedContext | null): Promise<Response | null>;
+}
+
+interface ResolvedAuthDeps extends AuthRouteDeps {
+  readonly appBaseUrl: string;
+  readonly oauthEnv: OAuthEnvMap;
+  readonly emailAdapter: EmailDeliveryAdapter;
+  readonly challengeStore: WebAuthnChallengeStore;
+  readonly oauthStateStore: OAuthStateStore;
 }
 
 const verifyMagicLinkSchema = z.object({
@@ -47,11 +76,16 @@ const verifyMagicLinkSchema = z.object({
 
 const verifyPasskeySchema = z.object({
   credId: z.string().trim().min(1).optional(),
+  credentialId: z.string().trim().min(1).optional(),
+  clientDataJSON: z.string().trim().min(1).optional(),
+  authenticatorData: z.string().trim().min(1).optional(),
+  signature: z.string().trim().min(1).optional(),
 });
 
 const registerPasskeySchema = z.object({
   label: z.string().trim().min(1).max(80),
   credId: z.string().trim().min(1).max(200).optional(),
+  publicKeyB64: z.string().trim().min(16).max(4096).optional(),
 });
 
 function createUserSession(
@@ -139,7 +173,7 @@ function ensurePersonalOrgForUser(
 }
 
 async function handleSignInRoutes(
-  deps: AuthRouteDeps,
+  deps: ResolvedAuthDeps,
   request: Request,
   url: URL,
   method: string,
@@ -200,13 +234,22 @@ async function handleSignInRoutes(
       email: parsed.data.email,
       expiresAt: Date.now() + MAGIC_LINK_TTL_MS,
     });
+    const delivery = await deps.emailAdapter.sendMagicLink({
+      to: parsed.data.email,
+      token: rawToken,
+      expiresInMinutes: 15,
+    });
     return jsonResponse(
       {
-        sent: true,
+        sent: delivery.delivered,
         expiresInMinutes: 15,
-        token: rawToken,
+        deliveryMode: delivery.mode,
+        provider: delivery.provider,
+        messageId: delivery.messageId,
+        ...(delivery.error ? { error: delivery.error } : {}),
+        ...(delivery.mode === "sandbox" ? { token: rawToken } : {}),
       },
-      200,
+      delivery.delivered ? 200 : 502,
     );
   }
 
@@ -259,30 +302,182 @@ async function handleSignInRoutes(
     });
   }
 
+  return null;
+}
+
+async function handleOAuthRoutes(
+  deps: ResolvedAuthDeps,
+  request: Request,
+  url: URL,
+  method: string,
+): Promise<Response | null> {
   const oauthMatch = /^\/api\/auth\/oauth\/(github|google|apple)$/.exec(url.pathname);
   if (oauthMatch && method === "GET") {
-    const provider = oauthMatch[1] ?? "github";
-    const base = (deps.appBaseUrl ?? "http://localhost:5174").replace(/\/+$/, "");
+    const provider = (oauthMatch[1] ?? "github") as SupportedOAuthProvider;
+    const base = deps.appBaseUrl.replace(/\/+$/, "");
+    const config = resolveOAuthProviderConfig(provider, deps.oauthEnv, url.origin);
+    if (!config.configured) {
+      return jsonResponse(
+        {
+          provider,
+          configured: false,
+          mode: "sandbox",
+          redirectUrl: `${base}/#signin?oauth=${provider}`,
+          sandboxAvailable: true,
+        },
+        200,
+      );
+    }
+    const pkce = await generatePkcePair();
+    const stateRecord = deps.oauthStateStore.issue({
+      provider,
+      codeVerifier: pkce.codeVerifier,
+      redirectUri: config.redirectUri,
+    });
+    const redirectUrl = buildOAuthAuthorizationUrl(config, stateRecord.state, pkce.codeChallenge);
     return jsonResponse(
       {
         provider,
-        redirectUrl: `${base}/#signin?oauth=${provider}`,
+        configured: true,
+        mode: "live",
+        redirectUrl,
+        state: stateRecord.state,
+        codeChallengeMethod: pkce.method,
         sandboxAvailable: true,
       },
       200,
     );
   }
 
+  const callbackMatch = /^\/api\/auth\/oauth\/(github|google|apple)\/callback$/.exec(url.pathname);
+  if (callbackMatch && method === "GET") {
+    const provider = (callbackMatch[1] ?? "github") as SupportedOAuthProvider;
+    const code = url.searchParams.get("code")?.trim() ?? "";
+    const state = url.searchParams.get("state")?.trim() ?? "";
+    if (!code || !state) {
+      return jsonResponse(
+        { code: "OAUTH_INVALID_CALLBACK", error: "OAuth code and state are required." },
+        400,
+      );
+    }
+    const stateRecord = deps.oauthStateStore.consume(state);
+    if (!stateRecord || stateRecord.provider !== provider) {
+      return jsonResponse(
+        { code: "OAUTH_INVALID_STATE", error: "OAuth state is invalid, expired, or already used." },
+        400,
+      );
+    }
+    const config = resolveOAuthProviderConfig(provider, deps.oauthEnv, url.origin);
+    if (!config.configured) {
+      return jsonResponse(
+        { code: "OAUTH_NOT_CONFIGURED", error: `${provider} OAuth is not configured on this server.` },
+        503,
+      );
+    }
+    try {
+      const profile = await exchangeOAuthCode({
+        config,
+        code,
+        codeVerifier: stateRecord.codeVerifier,
+        fetchImpl: deps.fetchImpl,
+      });
+      const user = deps.repos.users.upsert({
+        email: profile.email,
+        name: profile.name,
+      });
+      const orgId = ensurePersonalOrgForUser(deps.repos, user.id, user.email, user.name);
+      const created = createUserSession(
+        deps.repos,
+        user.id,
+        orgId,
+        `${provider.toUpperCase()} OAuth browser`,
+        request,
+      );
+      const nextRequest = new Request(request.url, {
+        headers: { authorization: `Bearer ${created.rawToken}` },
+      });
+      const nextSession = resolveSessionContext(nextRequest, deps.repos);
+      const wantsJson = (request.headers.get("accept") ?? "").includes("application/json");
+      if (wantsJson) {
+        return jsonResponse(
+          { ...buildAuthMeResponse(nextSession), provider: profile.provider },
+          200,
+          { "set-cookie": created.setCookie },
+        );
+      }
+      const target = `${deps.appBaseUrl.replace(/\/+$/, "")}/#projects`;
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: target,
+          "set-cookie": created.setCookie,
+          "cache-control": "no-store",
+        },
+      });
+    } catch (error) {
+      return jsonResponse(
+        {
+          code: "OAUTH_EXCHANGE_FAILED",
+          error: error instanceof Error ? error.message : "OAuth code exchange failed.",
+        },
+        401,
+      );
+    }
+  }
+
   return null;
 }
 
-async function handlePasskeyAndSessionRoutes(
-  deps: AuthRouteDeps,
+function extractChallengeFromClientData(clientDataJSON: string): string | null {
+  try {
+    const parsed = JSON.parse(
+      new TextDecoder().decode(base64UrlToBytes(clientDataJSON)),
+    ) as { readonly challenge?: unknown };
+    return typeof parsed.challenge === "string" ? parsed.challenge : null;
+  } catch {
+    return null;
+  }
+}
+
+function allowedWebAuthnOrigins(requestUrl: URL, appBaseUrl: string): readonly string[] {
+  const origins = new Set<string>([requestUrl.origin]);
+  try {
+    origins.add(new URL(appBaseUrl).origin);
+  } catch {
+    origins.add("http://localhost:5174");
+  }
+  return [...origins];
+}
+
+function resolveRpId(requestUrl: URL, appBaseUrl: string): string {
+  try {
+    return new URL(appBaseUrl).hostname;
+  } catch {
+    return requestUrl.hostname;
+  }
+}
+
+async function handlePasskeyRoutes(
+  deps: ResolvedAuthDeps,
   request: Request,
   url: URL,
   method: string,
   session: AuthenticatedContext | null,
 ): Promise<Response | null> {
+  if (url.pathname === "/api/auth/passkey/challenge" && method === "POST") {
+    const record = deps.challengeStore.issue(session?.user.id ?? null);
+    const rpId = resolveRpId(url, deps.appBaseUrl);
+    return jsonResponse(
+      {
+        challenge: record.challenge,
+        rpId,
+        timeoutMs: 300_000,
+        expiresAt: record.expiresAt,
+      },
+      200,
+    );
+  }
+
   if (url.pathname === "/api/auth/passkey/register" && method === "POST") {
     const authErr = requireAuth(session);
     if (authErr || !session) {
@@ -298,7 +493,7 @@ async function handlePasskeyAndSessionRoutes(
       userId: session.user.id,
       label: parsed.data.label,
       credentialId: credId,
-      publicKeyB64: btoa(`pk:${credId}`),
+      publicKeyB64: parsed.data.publicKeyB64 ?? btoa(`pk:${credId}`),
     });
     return jsonResponse({ passkey: mapPasskeyDto(passkey) }, 201);
   }
@@ -310,8 +505,98 @@ async function handlePasskeyAndSessionRoutes(
       return jsonResponse({ error: "Invalid passkey verification payload" }, 400);
     }
 
-    if (parsed.data.credId) {
-      const record = deps.repos.passkeys.findByCredentialId(parsed.data.credId);
+    const credId = parsed.data.credentialId ?? parsed.data.credId;
+    const hasWebAuthnAssertion = Boolean(
+      parsed.data.clientDataJSON || parsed.data.authenticatorData || parsed.data.signature,
+    );
+
+    if (hasWebAuthnAssertion) {
+      if (
+        !credId ||
+        !parsed.data.clientDataJSON ||
+        !parsed.data.authenticatorData ||
+        !parsed.data.signature
+      ) {
+        return jsonResponse(
+          {
+            code: "INVALID_WEBAUTHN_PAYLOAD",
+            error: "credentialId, clientDataJSON, authenticatorData, and signature are required.",
+          },
+          400,
+        );
+      }
+      const record = deps.repos.passkeys.findByCredentialId(credId);
+      if (!record) {
+        const decision = evaluatePasskeySignIn(false);
+        return jsonResponse(
+          { code: "UNKNOWN_PASSKEY", error: decision.error ?? UNKNOWN_PASSKEY_ERROR },
+          401,
+        );
+      }
+      const presentedChallenge = extractChallengeFromClientData(parsed.data.clientDataJSON);
+      const issuedChallenge = presentedChallenge
+        ? deps.challengeStore.consume(presentedChallenge)
+        : null;
+      if (!issuedChallenge) {
+        return jsonResponse(
+          {
+            code: "CHALLENGE_MISMATCH",
+            error: "WebAuthn challenge is missing, expired, or already used.",
+          },
+          401,
+        );
+      }
+      const rpId = resolveRpId(url, deps.appBaseUrl);
+      const outcome = await verifyWebAuthnAssertion({
+        clientDataJSON: parsed.data.clientDataJSON,
+        authenticatorData: parsed.data.authenticatorData,
+        signature: parsed.data.signature,
+        publicKeyB64: record.publicKeyB64,
+        expectedChallenge: issuedChallenge.challenge,
+        expectedOrigins: allowedWebAuthnOrigins(url, deps.appBaseUrl),
+        expectedRpId: rpId,
+        previousSignCount: record.counter,
+      });
+      if (!outcome.verified) {
+        return jsonResponse(
+          {
+            code: outcome.code ?? "INVALID_SIGNATURE",
+            error: outcome.error ?? "WebAuthn passkey verification failed.",
+          },
+          401,
+        );
+      }
+      deps.repos.passkeys.touchCounter(
+        record.id,
+        Math.max(record.counter + 1, outcome.nextSignCount ?? record.counter + 1),
+      );
+      if (session && session.user.id === record.userId) {
+        return jsonResponse(
+          { ...buildAuthMeResponse(session), passkeyVerified: true, verifiedCrypto: true },
+          200,
+        );
+      }
+      const orgs = deps.repos.orgs.listForUser(record.userId);
+      const created = createUserSession(
+        deps.repos,
+        record.userId,
+        orgs[0]?.id ?? null,
+        `Passkey (${record.label})`,
+        request,
+      );
+      const nextRequest = new Request(request.url, {
+        headers: { authorization: `Bearer ${created.rawToken}` },
+      });
+      const nextSession = resolveSessionContext(nextRequest, deps.repos);
+      return jsonResponse(
+        { ...buildAuthMeResponse(nextSession), passkeyVerified: true, verifiedCrypto: true },
+        200,
+        { "set-cookie": created.setCookie },
+      );
+    }
+
+    if (credId) {
+      const record = deps.repos.passkeys.findByCredentialId(credId);
       if (!record) {
         const decision = evaluatePasskeySignIn(false);
         return jsonResponse(
@@ -360,6 +645,17 @@ async function handlePasskeyAndSessionRoutes(
       401,
     );
   }
+
+  return null;
+}
+
+function handleSessionManagementRoutes(
+  deps: ResolvedAuthDeps,
+  request: Request,
+  url: URL,
+  method: string,
+  session: AuthenticatedContext | null,
+): Response | null {
 
   if (url.pathname === "/api/auth/logout" && method === "POST") {
     if (session) {
@@ -440,15 +736,38 @@ async function handlePasskeyAndSessionRoutes(
 }
 
 export function createAuthRoutes(deps: AuthRouteDeps): AuthRoutesHandler {
+  const appBaseUrl = deps.appBaseUrl ?? "http://localhost:5174";
+  const resolved: ResolvedAuthDeps = {
+    ...deps,
+    appBaseUrl,
+    oauthEnv: deps.oauthEnv ?? {},
+    emailAdapter:
+      deps.emailAdapter ??
+      createEmailDeliveryAdapter({
+        appBaseUrl,
+        fetchImpl: deps.fetchImpl,
+      }),
+    challengeStore: deps.challengeStore ?? createWebAuthnChallengeStore(),
+    oauthStateStore: deps.oauthStateStore ?? createOAuthStateStore(),
+  };
+
   return {
     async handle(request: Request, session: AuthenticatedContext | null): Promise<Response | null> {
       const url = new URL(request.url);
       const method = request.method.toUpperCase();
-      const first = await handleSignInRoutes(deps, request, url, method, session);
+      const first = await handleSignInRoutes(resolved, request, url, method, session);
       if (first) {
         return first;
       }
-      return await handlePasskeyAndSessionRoutes(deps, request, url, method, session);
+      const oauth = await handleOAuthRoutes(resolved, request, url, method);
+      if (oauth) {
+        return oauth;
+      }
+      const passkey = await handlePasskeyRoutes(resolved, request, url, method, session);
+      if (passkey) {
+        return passkey;
+      }
+      return handleSessionManagementRoutes(resolved, request, url, method, session);
     },
   };
 }

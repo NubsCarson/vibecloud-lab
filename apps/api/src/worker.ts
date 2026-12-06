@@ -44,6 +44,18 @@ export interface VibeCloudWorkerEnv {
   readonly VIBECLOUD_TRUSTED_CACHE_TOKEN?: string;
   readonly STRIPE_SECRET_KEY?: string;
   readonly STRIPE_WEBHOOK_SECRET?: string;
+  readonly GITHUB_CLIENT_ID?: string;
+  readonly GITHUB_CLIENT_SECRET?: string;
+  readonly GOOGLE_CLIENT_ID?: string;
+  readonly GOOGLE_CLIENT_SECRET?: string;
+  readonly RESEND_API_KEY?: string;
+  readonly EMAIL_FROM?: string;
+  readonly VIBECLOUD_CONTAINER_DRIVER?: string;
+  readonly BOAT_API_KEY?: string;
+  readonly BOAT_API_URL?: string;
+  readonly CLOUDFLARE_API_TOKEN?: string;
+  readonly CLOUDFLARE_ACCOUNT_ID?: string;
+  readonly VIBECLOUD_DISPATCH_NAMESPACE?: string;
 }
 
 function extractWorkerEnv(env: VibeCloudWorkerEnv, fallbackOrigin: string): ApiEnvMap {
@@ -55,6 +67,18 @@ function extractWorkerEnv(env: VibeCloudWorkerEnv, fallbackOrigin: string): ApiE
     "VIBECLOUD_TRUSTED_CACHE_TOKEN",
     "STRIPE_SECRET_KEY",
     "STRIPE_WEBHOOK_SECRET",
+    "GITHUB_CLIENT_ID",
+    "GITHUB_CLIENT_SECRET",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "RESEND_API_KEY",
+    "EMAIL_FROM",
+    "VIBECLOUD_CONTAINER_DRIVER",
+    "BOAT_API_KEY",
+    "BOAT_API_URL",
+    "CLOUDFLARE_API_TOKEN",
+    "CLOUDFLARE_ACCOUNT_ID",
+    "VIBECLOUD_DISPATCH_NAMESPACE",
   ];
   for (const key of keys) {
     const value = env[key];

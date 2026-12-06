@@ -56,6 +56,12 @@ import {
 } from "@repo/domain";
 import { z } from "zod";
 import {
+  SandboxContainerExecutor,
+  SandboxTenantDeployExecutor,
+  type ContainerExecutor,
+  type TenantDeployExecutor,
+} from "../adapters/index.ts";
+import {
   jsonResponse,
   readJsonBody,
   requireAuth,
@@ -70,6 +76,13 @@ export interface ProjectsRouteDeps {
   readonly repos: VibeCloudRepositories;
   readonly cipher: OrgFieldCipher;
   readonly hub: RealtimeHub;
+  readonly containerExecutor?: ContainerExecutor;
+  readonly tenantDeployExecutor?: TenantDeployExecutor;
+}
+
+interface ResolvedProjectsRouteDeps extends ProjectsRouteDeps {
+  readonly containerExecutor: ContainerExecutor;
+  readonly tenantDeployExecutor: TenantDeployExecutor;
 }
 
 const patchProjectSchema = z.object({
@@ -607,12 +620,12 @@ async function handleProjectCrudAndSecrets(
   return null;
 }
 
-function handleContainerRoutes(
-  deps: ProjectsRouteDeps,
+async function handleContainerRoutes(
+  deps: ResolvedProjectsRouteDeps,
   url: URL,
   method: string,
   session: AuthenticatedContext | null,
-): Response | null {
+): Promise<Response | null> {
   const containerActionMatch = /^\/api\/projects\/([^/]+)\/containers\/([^/]+)\/(sleep|wake|delete)$/.exec(
     url.pathname,
   );
@@ -635,8 +648,23 @@ function handleContainerRoutes(
     if (ctr.isSpare && (action === "sleep" || action === "delete")) {
       return jsonResponse({ error: "Warm spare container cannot be put to sleep or destroyed." }, 400);
     }
-    const nextPhase =
-      action === "sleep" ? "Hibernated" : action === "wake" ? "Ready" : "Destroyed";
+    const execResult =
+      action === "sleep"
+        ? await deps.containerExecutor.sleep({ containerId: ctr.id, projectId: project.id })
+        : action === "wake"
+          ? await deps.containerExecutor.wake({ containerId: ctr.id, projectId: project.id })
+          : await deps.containerExecutor.destroy({ containerId: ctr.id, projectId: project.id });
+    if (!execResult.ok) {
+      return jsonResponse(
+        {
+          code: "CONTAINER_EXEC_FAILED",
+          driver: execResult.driver,
+          error: execResult.error ?? "Container runtime operation failed.",
+        },
+        502,
+      );
+    }
+    const nextPhase = execResult.phase;
     deps.repos.containers.updatePhase(ctr.id, {
       phase: nextPhase,
       idleSeconds: action === "wake" ? 0 : ctr.idleSeconds,
@@ -648,7 +676,13 @@ function handleContainerRoutes(
       containerId: ctr.id,
       phase: nextPhase,
     });
-    return jsonResponse(buildMachinesResponse(session.activeOrg.id, project.id, deps.repos), 200);
+    return jsonResponse(
+      {
+        ...buildMachinesResponse(session.activeOrg.id, project.id, deps.repos),
+        driver: execResult.driver,
+      },
+      200,
+    );
   }
 
   const containersMatch = /^\/api\/projects\/([^/]+)\/containers(?:\/(reap))?$/.exec(url.pathname);
@@ -681,6 +715,13 @@ function handleContainerRoutes(
       now: Date.now(),
     });
     for (const containerId of reaped.hibernatedIds) {
+      const execResult = await deps.containerExecutor.sleep({
+        containerId,
+        projectId: project.id,
+      });
+      if (!execResult.ok) {
+        continue;
+      }
       const saving = reaped.savings.find((item) => item.containerId === containerId);
       deps.repos.containers.updatePhase(containerId, {
         phase: "Hibernated",
@@ -805,7 +846,7 @@ async function handleChecksRoutes(
 }
 
 async function handleHostingAndDomainRoutes(
-  deps: ProjectsRouteDeps,
+  deps: ResolvedProjectsRouteDeps,
   request: Request,
   url: URL,
   method: string,
@@ -883,16 +924,51 @@ async function handleHostingAndDomainRoutes(
     const threadId = parsed.success ? (parsed.data.threadId ?? null) : null;
     const nextVersion = project.productionVersion + 1;
     const liveUrl = `https://preview-v${String(nextVersion)}.${project.slug}.preview.vibecloud.example`;
+    const execResult = await deps.tenantDeployExecutor.deploy({
+      projectId: project.id,
+      projectSlug: project.slug,
+      envKind: "preview",
+      versionNum: nextVersion,
+      liveUrl,
+    });
+    if (!execResult.ok) {
+      return jsonResponse(
+        {
+          code: "DEPLOY_EXECUTOR_FAILED",
+          driver: execResult.driver,
+          error: execResult.error ?? "Preview deployment failed",
+        },
+        502,
+      );
+    }
     const created = deps.repos.deployments.create({
       projectId: project.id,
       threadId,
       envKind: "preview",
       versionNum: nextVersion,
       status: "live",
-      liveUrl,
+      liveUrl: execResult.liveUrl,
     });
-    deps.repos.projects.update(project.id, { previewUrl: liveUrl });
-    return jsonResponse({ deployment: mapDeploymentDto(created) }, 201);
+    deps.repos.projects.update(project.id, { previewUrl: execResult.liveUrl });
+    return jsonResponse(
+      { deployment: mapDeploymentDto(created), driver: execResult.driver },
+      201,
+    );
+  }
+
+  return await handlePromoteAndRollbackRoutes(deps, request, project, subAction, method, session);
+}
+
+async function handlePromoteAndRollbackRoutes(
+  deps: ResolvedProjectsRouteDeps,
+  request: Request,
+  project: ProjectRecord,
+  subAction: string | undefined,
+  method: string,
+  session: AuthenticatedContext,
+): Promise<Response | null> {
+  if (!session.activeOrg) {
+    return jsonResponse({ error: "No active org" }, 400);
   }
 
   if (method === "POST" && subAction === "promote") {
@@ -974,9 +1050,48 @@ async function handleHostingAndDomainRoutes(
     }
 
     const prodUrl = project.productionUrl ?? `https://${project.slug}.vibecloud.example`;
+    const execResult = await deps.tenantDeployExecutor.deploy({
+      projectId: project.id,
+      projectSlug: project.slug,
+      envKind: "production",
+      versionNum: result.prodVersion,
+      liveUrl: prodUrl,
+    });
+    if (!execResult.ok) {
+      const failedDeploy = deps.repos.deployments.create({
+        projectId: project.id,
+        threadId: parsed.data.threadId ?? null,
+        envKind: "production",
+        versionNum: candidateVersion,
+        status: "failed",
+        liveUrl: prodUrl,
+        approvedBy: session.user.name,
+        approvalId: parsed.data.approvalId,
+        failedReason: execResult.error ?? "Tenant deploy executor failed",
+      });
+      deps.repos.activityLog.append({
+        orgId: session.activeOrg.id,
+        category: "deploy",
+        actorUserId: session.user.id,
+        actorName: session.user.name,
+        actorRole: session.effectiveRole,
+        summary: `Production deploy v${String(candidateVersion)} failed on ${execResult.driver} — v${String(project.productionVersion)} and database untouched; approval spent`,
+      });
+      return jsonResponse(
+        {
+          deployment: mapDeploymentDto(failedDeploy),
+          approvalSpent: true,
+          prodVersion: project.productionVersion,
+          dbUntouched: true,
+          driver: execResult.driver,
+        },
+        200,
+      );
+    }
+
     deps.repos.projects.update(project.id, {
       productionVersion: result.prodVersion,
-      productionUrl: prodUrl,
+      productionUrl: execResult.liveUrl,
     });
     const liveDeploy = deps.repos.deployments.create({
       projectId: project.id,
@@ -984,7 +1099,7 @@ async function handleHostingAndDomainRoutes(
       envKind: "production",
       versionNum: result.prodVersion,
       status: "live",
-      liveUrl: prodUrl,
+      liveUrl: execResult.liveUrl,
       approvedBy: session.user.name,
       approvalId: parsed.data.approvalId,
     });
@@ -1003,7 +1118,7 @@ async function handleHostingAndDomainRoutes(
       status: "live",
     });
     return jsonResponse(
-      { deployment: mapDeploymentDto(liveDeploy), approvalSpent: true },
+      { deployment: mapDeploymentDto(liveDeploy), approvalSpent: true, driver: execResult.driver },
       200,
     );
   }
@@ -1032,13 +1147,31 @@ async function handleHostingAndDomainRoutes(
     if (!result.ok) {
       return jsonResponse({ error: result.error ?? "Rollback rejected" }, 400);
     }
+    const prodUrl = project.productionUrl ?? `https://${project.slug}.vibecloud.example`;
+    const execResult = await deps.tenantDeployExecutor.deploy({
+      projectId: project.id,
+      projectSlug: project.slug,
+      envKind: "production",
+      versionNum: result.prodVersion,
+      liveUrl: prodUrl,
+    });
+    if (!execResult.ok) {
+      return jsonResponse(
+        {
+          code: "ROLLBACK_DEPLOY_FAILED",
+          driver: execResult.driver,
+          error: execResult.error ?? "Rollback deployment failed",
+        },
+        502,
+      );
+    }
     deps.repos.projects.update(project.id, { productionVersion: result.prodVersion });
     const rolled = deps.repos.deployments.create({
       projectId: project.id,
       envKind: "production",
       versionNum: result.prodVersion,
       status: "live",
-      liveUrl: project.productionUrl ?? `https://${project.slug}.vibecloud.example`,
+      liveUrl: execResult.liveUrl,
       approvedBy: session.user.name,
     });
     deps.repos.activityLog.append({
@@ -1049,7 +1182,10 @@ async function handleHostingAndDomainRoutes(
       actorRole: session.effectiveRole,
       summary: `Rolled back ${project.name} code to v${String(result.prodVersion)} (database untouched)`,
     });
-    return jsonResponse({ deployment: mapDeploymentDto(rolled), dbUntouched: true }, 200);
+    return jsonResponse(
+      { deployment: mapDeploymentDto(rolled), dbUntouched: true, driver: execResult.driver },
+      200,
+    );
   }
 
   return null;
@@ -1202,16 +1338,21 @@ async function handleBuildsAndExportRoutes(
 }
 
 export function createProjectsRoutes(deps: ProjectsRouteDeps): RouteHandler {
+  const resolved: ResolvedProjectsRouteDeps = {
+    ...deps,
+    containerExecutor: deps.containerExecutor ?? new SandboxContainerExecutor(),
+    tenantDeployExecutor: deps.tenantDeployExecutor ?? new SandboxTenantDeployExecutor(),
+  };
   return {
     async handle(request: Request, session: AuthenticatedContext | null): Promise<Response | null> {
       const url = new URL(request.url);
       const method = request.method.toUpperCase();
       const handlers = [
-        () => handleProjectCrudAndSecrets(deps, request, url, method, session),
-        () => handleContainerRoutes(deps, url, method, session),
-        () => handleChecksRoutes(deps, request, url, method, session),
-        () => handleHostingAndDomainRoutes(deps, request, url, method, session),
-        () => handleBuildsAndExportRoutes(deps, request, url, method, session),
+        () => handleProjectCrudAndSecrets(resolved, request, url, method, session),
+        () => handleContainerRoutes(resolved, url, method, session),
+        () => handleChecksRoutes(resolved, request, url, method, session),
+        () => handleHostingAndDomainRoutes(resolved, request, url, method, session),
+        () => handleBuildsAndExportRoutes(resolved, request, url, method, session),
       ];
       for (const invoke of handlers) {
         const res = await invoke();

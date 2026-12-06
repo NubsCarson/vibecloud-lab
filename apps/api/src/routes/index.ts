@@ -1,4 +1,12 @@
 import type { OrgFieldCipher, VibeCloudRepositories } from "@repo/db";
+import type {
+  ContainerExecutor,
+  EmailDeliveryAdapter,
+  OAuthEnvMap,
+  OAuthStateStore,
+  TenantDeployExecutor,
+  WebAuthnChallengeStore,
+} from "../adapters/index.ts";
 import { createAuthRoutes, seedTidewaterSandbox } from "../auth/index.ts";
 import {
   checkFetchMetadata,
@@ -31,6 +39,13 @@ export interface ControlPlaneRouterDeps {
   readonly stripeKey?: string | null;
   readonly stripeWebhookKey?: string | null;
   readonly appBaseUrl?: string;
+  readonly oauthEnv?: OAuthEnvMap;
+  readonly emailAdapter?: EmailDeliveryAdapter;
+  readonly challengeStore?: WebAuthnChallengeStore;
+  readonly oauthStateStore?: OAuthStateStore;
+  readonly containerExecutor?: ContainerExecutor;
+  readonly tenantDeployExecutor?: TenantDeployExecutor;
+  readonly fetchImpl?: typeof fetch;
 }
 
 export interface ControlPlaneRouter {
@@ -46,6 +61,11 @@ export function createControlPlaneRouter(deps: ControlPlaneRouterDeps): ControlP
     cipher: deps.cipher,
     hub,
     appBaseUrl: deps.appBaseUrl,
+    oauthEnv: deps.oauthEnv,
+    emailAdapter: deps.emailAdapter,
+    challengeStore: deps.challengeStore,
+    oauthStateStore: deps.oauthStateStore,
+    fetchImpl: deps.fetchImpl,
   });
   const identityRoutes = createIdentityRoutes({ repos: deps.repos, hub });
   const billingRoutes = createBillingRoutes({
@@ -59,6 +79,8 @@ export function createControlPlaneRouter(deps: ControlPlaneRouterDeps): ControlP
     repos: deps.repos,
     cipher: deps.cipher,
     hub,
+    containerExecutor: deps.containerExecutor,
+    tenantDeployExecutor: deps.tenantDeployExecutor,
   });
   const workspaceRoutes = createWorkspaceRoutes({
     repos: deps.repos,

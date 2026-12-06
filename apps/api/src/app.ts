@@ -7,6 +7,14 @@ import {
   type OrgFieldCipher,
   type VibeCloudRepositories,
 } from "@repo/db";
+import {
+  createContainerExecutor,
+  createEmailDeliveryAdapter,
+  createTenantDeployExecutor,
+  type ContainerExecutor,
+  type EmailDeliveryAdapter,
+  type TenantDeployExecutor,
+} from "./adapters/index.ts";
 import { resolveSessionContext } from "./middleware/index.ts";
 import {
   createCacheRoutes,
@@ -27,6 +35,9 @@ export interface CreateVibeCloudApiAppOptions {
   readonly env?: ApiEnvMap;
   readonly fetchImpl?: typeof fetch;
   readonly maxOrgCacheQuotaBytes?: number;
+  readonly emailAdapter?: EmailDeliveryAdapter;
+  readonly containerExecutor?: ContainerExecutor;
+  readonly tenantDeployExecutor?: TenantDeployExecutor;
 }
 
 export interface ApiApp {
@@ -76,12 +87,35 @@ export function createVibeCloudApiApp(
     (env.VIBECLOUD_TRUSTED_CACHE_TOKEN ?? env.TRUSTED_CHECK_TOKEN)?.trim() ||
     DEV_TRUSTED_CHECK_TOKEN;
 
+  const emailAdapter =
+    options.emailAdapter ??
+    createEmailDeliveryAdapter({
+      resendApiKey: env.RESEND_API_KEY,
+      emailFrom: env.EMAIL_FROM,
+      appBaseUrl,
+      fetchImpl: options.fetchImpl,
+    });
+  const containerExecutor =
+    options.containerExecutor ?? createContainerExecutor(env, options.fetchImpl);
+  const tenantDeployExecutor =
+    options.tenantDeployExecutor ?? createTenantDeployExecutor(env, options.fetchImpl);
+
   const controlPlane = createControlPlaneRouter({
     repos,
     cipher,
     stripeKey: env.STRIPE_SECRET_KEY?.trim() || null,
     stripeWebhookKey: env.STRIPE_WEBHOOK_SECRET?.trim() || null,
     appBaseUrl,
+    oauthEnv: {
+      GITHUB_CLIENT_ID: env.GITHUB_CLIENT_ID,
+      GITHUB_CLIENT_SECRET: env.GITHUB_CLIENT_SECRET,
+      GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID,
+      GOOGLE_CLIENT_SECRET: env.GOOGLE_CLIENT_SECRET,
+    },
+    emailAdapter,
+    containerExecutor,
+    tenantDeployExecutor,
+    fetchImpl: options.fetchImpl,
   });
 
   const cacheRoutes = createCacheRoutes({
