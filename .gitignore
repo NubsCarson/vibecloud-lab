@@ -27,3 +27,7 @@ test/__traces__/
 # vibestack:end
 
 prototype/.shots/
+*.sqlite*
+.env
+.env.local
+
